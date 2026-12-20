@@ -1,63 +1,33 @@
-## Main Loop
+# Point-cloud streaming pipeline
 
-The [Streamer](../Streamer/Streamer.py) represents the main loop of the system. It orchestrates multiple `Source` instances, processes the acquired 3D data, and transmits it to the Meta Quest headset or other clients via ZeroMQ.
+[`Streamer.py`](../Streamer/Streamer.py) is the example host-side entry point. It acquires point clouds from three configured RealSense cameras, processes them, and publishes them through [`ZMQPublishPointCloudAction`](../Streamer/Action.py).
 
+## Processing flow
 
-### Overview
+1. Read a point cloud from each camera.
+2. Combine the point and color tensors.
+3. Crop points to the configured 3D bounds.
+4. Voxel-downsample the cropped point cloud.
+5. Copy the resulting coordinates and colors to the CPU and publish them over ZeroMQ.
 
-- Central runtime component of the pipeline
-- Connects multiple `Source` instances
-- Applies spatial alignment and filtering
-- Performs voxel downsampling
-- Publishes the final point cloud via ZeroMQ
-- All point cloud processing is GPU-accelerated when available
+The example selects `CUDA:0` for Open3D processing. Change the device in `Streamer.py` to `CPU:0` when using a CPU-only Open3D build.
 
+## Configuration and limitations
 
-### Processing Pipeline
+The script requires a calibration YAML file and camera serial numbers for the local setup. Set `POINTCLOUDVR_CALIBRATION` to the file path and update the serial numbers before running it. The example computes an extrinsic transform, but the current merge path concatenates the original camera point clouds; it does not apply that transform to the merged points.
 
-| Step                    | Description                                                                 |
-|-------------------------|-----------------------------------------------------------------------------|
-| **Read**                | Reads the Pointclouds from the cameras, waits until every camera has  returned a pointcloud |
-| **Transform**           | Align point clouds using calibration extrinsics                             |
-| **Merge**               | Concatenate point clouds into one unified representation                    |
-| **Crop**                | Apply 3D bounding box to remove irrelevant regions                          |
-| **Downsample**          | Reduce number of points via voxel-based downsampling                        |
-| **Publish**             | Send via ZMQ using a PUB socket                                             |
+The crop bounds and voxel size are constants in the example and should be tuned for the capture environment. The Unity renderer's point capacity must be large enough for the largest published frame; see [Sender and message format](docu_sender.md).
 
- All these Steps are clearly marked in the [Streamer.py](/Streamer.py), which contains the mainloop
+## Publish a point cloud
 
-
- ### Publish
-
-To send point cloud data from the streaming system to the Meta Quest, the class **`ZMQPublishPointCloudAction`** from *[Action.py](../Action.py)* is used.  
-In the code, this publisher is created and used as follows:
+The publisher expects XYZ positions in meters and RGB colors in the range `[0, 1]`:
 
 ```python
-sending = a.ZMQPublishPointCloudAction()
+import Action as a
 
-# Inside the main loop:
-sending.set_pointcloud(xyz, rgb)
-sending.execute()
+publisher = a.ZMQPublishPointCloudAction()
+publisher.set_pointcloud(xyz, rgb)
+publisher.execute(num_points=100_000)
 ```
 
-The method execute() is responsible for transmitting the point cloud to the headset.
-It has the following signature:
-
-
-
-To publish the data, which means to send the data to the Meta Quest, the ZMQPublishCloudAction from [Action.py](../Action.py) is used.
-In the Code its creates with this line
-sending = a.ZMQPublishPointCloudAction()
-
-and at the end of the while loop it publishes the date
-
-sending.set_pointcloud(xyz, rgb)
-sending.execute()
-
-The Method execute has a parameter    
-def execute(self, num_points = 100000):
-which is extremly important. This number tells the Meta Quest how big the array should be. So how many points do i render max.
-It shoukd represent the max number that you send. For example you have to cameras with 640x480 pixels, then you would first have about 1 million points.
-After Cropping and Downsampling there might be about 50000 left. The Problem is, that this number will vary a lot, because of noise and interations in the environment.
-So for example put it to 60 thousand and it should work. If you send more points it has undefined behaviour, because this case wasn't implemented, it probably would case a failure inside of Meta Quest and the 
-pointcloud would not be shown until you send less or equal the specified number.
+`num_points` configures the renderer's buffer capacity; it should be at least as large as the number of points in the payload. The publisher sends the actual coordinates and colors in separate ZeroMQ frames. See the [message format](docu_sender.md).

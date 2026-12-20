@@ -302,7 +302,7 @@ public class PointCloud : MonoBehaviour
 
             text.text = $"{fps:0} FPS";
 
-            // Reset für nächste Sekunde
+            // Reset for the next second.
             timeAccumulator = 0f;
             frameCount = 0;
         }
@@ -357,7 +357,7 @@ public class PointCloud : MonoBehaviour
 
             Matrix4x4 matrix = poseMatrix * Matrix4x4.TRS(
                 new Vector3(x * scale, y * scale, z * scale),   // Position
-                Quaternion.identity,                            // Keine Rotation
+                Quaternion.identity,                            // No rotation.
                 Vector3.one * CubeSize * scale                  // Einheitliche Skalierung, z. B. 0.01f
             );
 
@@ -426,7 +426,7 @@ public class PointCloud : MonoBehaviour
             subSocket.Connect($"tcp://{serverIp}:5555");
             subSocket.Subscribe("PointCloud"); // <<< Das Topic abonnieren
 
-            UnityEngine.Debug.Log("[ZMQ] Subscriber verbunden mit Topic 'PointCloud'");
+            UnityEngine.Debug.Log("[ZMQ] Subscriber connected to topic 'PointCloud'.");
 
             while (isRunning)
             {
@@ -439,14 +439,14 @@ public class PointCloud : MonoBehaviour
                     byte[] xyzBytes = subSocket.ReceiveFrameBytes();    // Frame 3: xyz
                     byte[] rgbBytes = subSocket.ReceiveFrameBytes();    // Frame 4: rgb
 
-                    // Länge aus Frame 2 auslesen (int32, little endian)
+                    // Read the length from frame 2 (int32, little-endian).
                     int numPoints = BitConverter.ToInt32(lengthBytes, 0);
 
                     int xyzCount = xyzBytes.Length / sizeof(short);
                     int rgbCount = rgbBytes.Length / sizeof(byte);
                     if (xyzCount % 3 != 0 || xyzCount != rgbCount)
                     {
-                        UnityEngine.Debug.LogWarning("[ZMQ] Ungültige Punktwolkendaten empfangen (Größe passt nicht)");
+                        UnityEngine.Debug.LogWarning("[ZMQ] Received invalid point-cloud data (size mismatch).");
                         return;
                     }
 
@@ -458,7 +458,7 @@ public class PointCloud : MonoBehaviour
                     Buffer.BlockCopy(xyzBytes, 0, xyzData, 0, xyzBytes.Length);
                     Buffer.BlockCopy(rgbBytes, 0, rgbData, 0, rgbBytes.Length);
 
-                    // Thread-safe speichern
+                    // Store the data in a thread-safe manner.
                     lock (Lock)
                     {
                         this.sharedxyzData = xyzData;
@@ -470,7 +470,7 @@ public class PointCloud : MonoBehaviour
                 }
                 catch (Exception ex)
                 {
-                    UnityEngine.Debug.LogError("[ZMQ] Fehler im Subscriber: " + ex.Message);
+                    UnityEngine.Debug.LogError("[ZMQ] Subscriber error: " + ex.Message);
                     break;
                 }
             }

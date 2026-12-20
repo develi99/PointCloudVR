@@ -121,7 +121,7 @@ public class RGBDRenderer : MonoBehaviour
 
 
     /*
-     * hera all buffers are create depending on width and height
+     * Create all buffers based on the width and height.
      */
     void InitBuffers() {
         UnityEngine.Debug.Log("Init with size " + width + " " + height);

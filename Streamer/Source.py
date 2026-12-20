@@ -88,7 +88,7 @@ class Source(ABC):
         self._zmq_socket = self._zmq_context.socket(zmq.DEALER)
         self._zmq_socket.identity = self.name.encode()
         self._zmq_socket.connect("tcp://localhost:25555")
-        print(f"[INFO] YOLO-Client für {self.name} verbunden.")
+        print(f"[INFO] YOLO client connected for {self.name}.")
 
         # init shared memories
         num_points = self.width * self.height
@@ -126,7 +126,7 @@ class Source(ABC):
             w = rgb.shape[1]
 
             if w < self.width or h < self.height:
-                print("[ERROR] received heigt or width is smaller than given")
+                print("[ERROR] Received frame height or width is smaller than configured.")
                 continue
 
             if h != self.height or w != self.width:
@@ -216,7 +216,7 @@ class Source(ABC):
                 mask = mask_resized
 
         except zmq.error.Again:
-            print("⚠️ Timeout beim YOLO-Server")
+            print("⚠️ YOLO server timed out")
             mask = None
         
         end = time.time()
@@ -231,13 +231,13 @@ class Source(ABC):
         start = time.time()
         H, W = depth.shape
 
-        # --- Flip Bilder ---
+        # --- Flip images ---
         rgb = np.flip(rgb, axis=1)
         depth = np.flip(depth, axis=1)
 
         # --- Intrinsics ---
         fx, fy, cx, cy = config.fx, config.fy, config.cx, config.cy
-        # Angepasstes cx wegen Flip:
+        # Adjust cx for the horizontal flip.
         cx_flipped = W - cx - 1  
 
         # --- Pixel-Koordinaten (u,v) ---
@@ -301,17 +301,17 @@ class Source(ABC):
         pcd = o3d.t.geometry.PointCloud(device)
 
         if device.get_type() == o3d.core.Device.DeviceType.CPU:
-            # CPU: float64 beibehalten (zero-copy)
+            # Keep float64 on the CPU for zero-copy access.
             if pts_np.dtype != np.float64 or col_np.dtype != np.float64:
-                # Falls deine Quellen doch float32 liefern, kannst du hier explizit auf 64 gehen:
+                # Convert to float64 here if a source provides float32.
                 pts_np = pts_np.astype(np.float64, copy=False)
                 col_np = col_np.astype(np.float64, copy=False)
 
-            pcd.point["positions"] = o3d.core.Tensor.from_numpy(pts_np)  # teilt Speicher (zero-copy)
+            pcd.point["positions"] = o3d.core.Tensor.from_numpy(pts_np)  # Shares memory (zero-copy).
             pcd.point["colors"]    = o3d.core.Tensor.from_numpy(col_np)
 
         else:
-            # GPU: i.d.R. float32 sinnvoll (Bandbreite/Kompatibilität), Host->Device Transfer passiert sowieso
+            # float32 is generally preferable on the GPU; host-to-device transfer is required either way.
             if pts_np.dtype != np.float32:
                 pts_np = pts_np.astype(np.float32, copy=False)
             if col_np.dtype != np.float32:
@@ -430,7 +430,7 @@ class VirtualCamera(Source):
         super().__init__(name=name, width=width, height=height, use_imgs=use_imgs, use_segmentation=use_segmentation, use_pc_creation=use_pc_creation)
 
     def connect(self):
-        pass  # Optional, falls gebraucht
+        pass  # Optional override.
 
     def read_buffer(self):
         r = None
@@ -444,7 +444,7 @@ class VirtualCamera(Source):
             
             self.buffer[self.name]['new'] = False
 
-        # SharedMemory öffnen
+        # Open shared memory.
         rgb_shm = shared_memory.SharedMemory(name=r['rgb_name'])
         depth_shm = shared_memory.SharedMemory(name=r['depth_name'])
 
@@ -483,25 +483,25 @@ class Receiver():
         self.socket = self.context.socket(zmq.PULL)
         self.socket.setsockopt(zmq.RCVHWM, 1)
         self.socket.bind(f"tcp://*:{self.port}")
-        print(f"[INFO] Verbunden mit ZMQ-Server auf Port {self.address}:{self.port}...")
+        print(f"[INFO] Connected to ZMQ server at {self.address}:{self.port}...")
 
     def start_receiver_process(self):
         self.running = True
         self.process = Process(target=self._receive_loop, args=(self.running,self.device_buffers,self.lock))
         self.process.start()
-        print("[INFO] Empfangs-Prozess gestartet.")
+        print("[INFO] Receiver process started.")
 
     def stop_receiver_process(self):
         self.running = False
         if hasattr(self, "process") and self.process.is_alive():
             self.process.join()
-            print("[INFO] Empfangs-Prozess gestoppt.")
+            print("[INFO] Receiver process stopped.")
 
     def _receive_loop(self, running, device_buffers, lock):
         self.connect()
         self.frame_counts = defaultdict(int)
         self.last_fps_time = time.time()
-        self.arrays = {}  # Cache für offene np.ndarray Views
+        self.arrays = {}  # Cache for open NumPy array views.
         self.lock = lock
         self.device_buffers = device_buffers
         self.running = running
@@ -512,18 +512,18 @@ class Receiver():
             if result is None:
                 continue
             end = time.time()
-            # print(f"[DEBUG] Frame empfangen in {end - start:.4f} Sekunden.")
+            # print(f"[DEBUG] Frame received in {end - start:.4f} seconds.")
 
             start = time.time()
             rgb, d, config, name = result
             self.add_frame_to_buffer(name, rgb, d, config)
             end = time.time()
-            # print(f"[DEBUG] Frame in Puffer gespeichert in {end - start:.4f} Sekunden.")    
+            # print(f"[DEBUG] Frame stored in buffer in {end - start:.4f} seconds.")
 
             # ---- FPS Tracking ----
             self.frame_counts[name] += 1
             now = time.time()
-            if now - self.last_fps_time >= 1.0:  # jede Sekunde ausgeben
+            if now - self.last_fps_time >= 1.0:  # Log once per second.
                 for cam_name, count in self.frame_counts.items():
                     print(f"[Receiving FPS] {cam_name}: {count} fps")
                 self.frame_counts = defaultdict(int)  # reset counters
@@ -533,10 +533,10 @@ class Receiver():
         try:
             packet = self.socket.recv()
         except zmq.Again:
-            print("[WARN] Kein Paket verfügbar (recv timeout oder non-blocking).")
+            print("[WARN] No packet available (receive timeout or non-blocking mode).")
             return None, None
         except zmq.ZMQError as e:
-            print(f"[ERROR] ZMQ-Fehler beim Empfang: {e}")
+            print(f"[ERROR] ZMQ receive error: {e}")
             return None, None
 
         try:
@@ -578,7 +578,7 @@ class Receiver():
             offset += 16   
             
         except (struct.error, ValueError) as e:
-            print(f"[ERROR] Fehler beim Parsen des Pakets: {e}")
+            print(f"[ERROR] Failed to parse packet: {e}")
             return None
 
         try:
@@ -587,10 +587,10 @@ class Receiver():
             #rgb_array = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2BGR)
             depth_array = np.frombuffer(depth_bytes, dtype=np.uint16).reshape((h, w))
         except ValueError as e:
-            print(f"[ERROR] Fehler beim Umwandeln der Bilddaten: {e}")
+            print(f"[ERROR] Failed to convert image data: {e}")
             return None
         """
-        print("[INFO] Paket erfolgreich empfangen und verarbeitet.")
+        print("[INFO] Packet received and processed.")
         print(f" - RGB-Shape: {rgb_array.shape}")
         print(f" - Depth-Shape: {depth_array.shape}")
         """
@@ -598,22 +598,22 @@ class Receiver():
         return rgb_array, depth_array, ds.CameraConfig(fx, fy, cx, cy), name
 
     def add_frame_to_buffer(self, name, rgb, d, config):
-        # Lock sorgt für thread/process-sicheren Zugriff
+        # Use a lock for thread- and process-safe access.
         start = time.time()
         H, W, C = rgb.shape
         with self.lock:
             if name not in self.device_buffers:
                 print(f"append {name}")
-                # RGB Shared Memory erstellen
+                # Create shared memory for RGB.
                 
                 rgb_shm = shared_memory.SharedMemory(create=True, size=H*W*C)
                 rgb_array = np.ndarray((H, W, C), dtype=np.uint8, buffer=rgb_shm.buf)
 
-                # Depth Shared Memory erstellen (16-bit)
+                # Create shared memory for 16-bit depth.
                 depth_shm = shared_memory.SharedMemory(create=True, size=H*W*2)
                 depth_array = np.ndarray((H, W), dtype=np.uint16, buffer=depth_shm.buf)
 
-                # Config als normales Objekt speichern (klein, kein Shared Memory nötig)
+                # Store the small config object directly; shared memory is not needed.
                 self.device_buffers[name] = self.manager.dict({
                     'rgb_name': rgb_shm.name,
                     'depth_name': depth_shm.name,
@@ -623,13 +623,13 @@ class Receiver():
                     'new': False
                 })
 
-                # Lokale Views cachen (keine Pickle!)
+                # Cache local views (avoid pickling).
                 self.arrays[name] = {
                     "rgb": np.ndarray(rgb.shape, dtype=rgb.dtype, buffer=rgb_shm.buf),
                     "depth": np.ndarray(d.shape, dtype=d.dtype, buffer=depth_shm.buf)
                 }
 
-                # Speicher offen halten (nicht schließen!)
+                # Keep shared memory open.
                 self.arrays[name]["rgb_shm"] = rgb_shm
                 self.arrays[name]["depth_shm"] = depth_shm
             
@@ -637,22 +637,22 @@ class Receiver():
             arr = self.arrays[name]
         
         end = time.time()
-        # print(f"[DEBUG] buffer erhalten {end - start:.4f} Sekunden.")    
+        # print(f"[DEBUG] Buffer received in {end - start:.4f} seconds.")
 
 
-        # Kopieren direkt in den gecachten Array
+        # Copy directly into the cached array.
         start = time.time()
         np.copyto(arr["rgb"], rgb, casting='no')
         np.copyto(arr["depth"], d, casting='no')
         end = time.time()
-        # print(f"[DEBUG] Frame in Puffer kopiert in {end - start:.4f} Sekunden.")    
+        # print(f"[DEBUG] Frame copied to buffer in {end - start:.4f} seconds.")
 
         start = time.time()
         self.device_buffers[name]["config"] = config
         end = time.time()
 
-        # print(f"[DEBUG] config in Buffer eingefuegt in {end - start:.4f} Sekunden.")    
-        # Neuen Frame einfach überschreiben
+        # print(f"[DEBUG] Config added to buffer in {end - start:.4f} seconds.")
+        # Replace the previous frame.
         # self.device_buffers[name] = (rgb, d, config)
     
     @staticmethod
@@ -668,7 +668,7 @@ class Receiver():
             
             buffer[name]['new'] = False
         
-        # SharedMemory öffnen
+        # Open shared memory.
         rgb_shm = shared_memory.SharedMemory(name=r['rgb_name'])
         depth_shm = shared_memory.SharedMemory(name=r['depth_name'])
 

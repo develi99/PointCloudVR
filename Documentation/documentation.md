@@ -1,33 +1,48 @@
 # Documentation
 
-The Project consits of 2 main components. 
-- The Render which runs inside of Meta Quest and is responsibel for the real time visualization of the point cloud.  
-- The Streamer, which provides a merged and post processed point cloud out of rgbd data from several cameras in real time to the Meta Quest 
+PointCloudVR contains two headset rendering paths and a Python-based point-cloud streamer:
 
-## Streamer
+| Path | Processing location | Data sent to the headset | Unity scene |
+| --- | --- | --- | --- |
+| RGB-D reconstruction | Meta Quest GPU | RGB and depth images, camera intrinsics, and culling parameters | [`RGBD.unity`](../Unity/Assets/Scenes/RGBD.unity) |
+| Point-cloud rendering | Host computer | XYZ coordinates and RGB colors | [`Points.unity`](../Unity/Assets/Scenes/Points.unity) |
 
-The Streamer has 2 main components:
-- [Source](docu_source.md): is responsibel for receveing and providing the data (e.g. point clouds) to the main loop
-- [Main Loop](docu_mainloop.md): reads all pointclouds out of the cameras and processes them at the end it sends them to Meta Quest
+## Architecture
 
-For the Renderer that receives RGBD you only have to send the images, there exists no example at the moment. For the Renderer that receives Pointclouds you can look [here](../Streamer/Streamer.py). You should adapt the code to work on your system. Also the extrinsic calibartion must be provided.
+- The Python camera and point-cloud pipeline is in [`Streamer/`](../Streamer/).
+- The point-cloud publisher and its ZeroMQ message format are described in [Sender and message format](docu_sender.md).
+- The Unity point-cloud renderer is described in [Point-cloud renderer](docu_renderer).
+- Camera sources and their shared-memory interface are described in [Sources](docu_source.md).
+- The end-to-end point-cloud flow is described in [Main loop](docu_mainloop.md).
 
-## Meta Quest
+## Requirements and setup
 
-- [RGBD](../Documentation/docu): Located in [Scene](../Unity/Assets/Scenes/RGBD.unity)
-- [PointCloud](../Documentation/docu_renderer) Located in [Scene](../Unity/Assets/Scenes/Points.unity)
+### Unity
 
-## Insallation & Usage
+The project uses Unity **6000.0.24f1**. Open the [`Unity/`](../Unity) directory as a Unity project, allow the Package Manager to resolve dependencies, and configure Android Build Support and XR for your headset. The scenes are in [`Unity/Assets/Scenes/`](../Unity/Assets/Scenes/).
 
-### Build Project
-You can either deploy the apk in the git root or build it on your own.
-- Open the Unity Folder as a Unity Project (We used Unity version 6000.0.24f1)
-- Go to Build Profiles
-- Switch to Android
-- And then select the scene you want either Points or RGBD (you can find them in scenes)
-- Deploy apk on your device
+### Python streamer
 
-### Run
-- start the server code first (streamer)
-- do this by running Streamer.py (you have to adapt this to your needs, the calibration and camera config will not work for you)
-- then start the Unity Code
+The example in [`Streamer.py`](../Streamer/Streamer.py) is configured for three Intel RealSense cameras and requires a user-provided calibration YAML file. Set the `POINTCLOUDVR_CALIBRATION` environment variable to its location, and update the camera serial numbers in the script. It defaults to `CUDA:0`; use `CPU:0` if your Open3D installation does not support CUDA.
+
+The streamer imports NumPy, OpenCV, Open3D, PyZMQ, PyYAML, Numba, and the Intel RealSense and Stereolabs ZED Python SDKs. Native SDK and hardware requirements depend on the cameras you use. There is no dependency lockfile or generic camera configuration in this repository.
+
+Run the example from the repository root:
+
+```bash
+python Streamer/Streamer.py
+```
+
+The RGB-D Unity scene implements the receiving and reconstruction path, but a general-purpose RGB-D sender is not included. Camera calibration, network connectivity, and headset settings must be supplied for each environment.
+
+## Data flow
+
+```text
+RealSense cameras
+    -> Python acquisition and point-cloud generation
+    -> crop and voxel downsample
+    -> ZeroMQ publisher
+    -> Unity point-cloud renderer on Meta Quest
+```
+
+For the RGB-D path, image data is sent to Unity and reconstructed on the headset using a compute shader. The two paths have different message formats; see [Sender and message format](docu_sender.md).
